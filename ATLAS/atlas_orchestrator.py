@@ -300,7 +300,7 @@ class ATLASOrchestrator:
         result = supabase.table('atlas_opportunities').select("*")\
             .eq('status', 'sonnet_scored')\
             .gte('sonnet_score', 70)\
-            .order('sonnet_score.desc')\
+            .order('sonnet_score', desc=True)\
             .limit(5)\
             .execute()
         return result.data or []

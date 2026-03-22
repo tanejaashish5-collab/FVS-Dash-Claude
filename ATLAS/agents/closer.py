@@ -711,16 +711,28 @@ Make it specific to their situation. No generic filler. Sound human, not AI."""
                 cost=cost,
             )
 
-            # Parse response
+            # Parse response — handle various JSON wrapper formats
             try:
-                if response_text.startswith('```'):
-                    response_text = response_text.split('```')[1]
-                    if response_text.startswith('json'):
-                        response_text = response_text[4:]
+                # Try direct parse first
                 proposal_data = json.loads(response_text.strip())
             except json.JSONDecodeError:
-                logger.error("CLOSER: Failed to parse proposal JSON from Sonnet")
-                return False
+                try:
+                    # Extract JSON from markdown code blocks
+                    import re
+                    json_match = re.search(r'```(?:json)?\s*\n?(.*?)\n?```', response_text, re.DOTALL)
+                    if json_match:
+                        proposal_data = json.loads(json_match.group(1).strip())
+                    else:
+                        # Try finding first { to last }
+                        first_brace = response_text.find('{')
+                        last_brace = response_text.rfind('}')
+                        if first_brace != -1 and last_brace != -1:
+                            proposal_data = json.loads(response_text[first_brace:last_brace + 1])
+                        else:
+                            raise json.JSONDecodeError("No JSON found", response_text, 0)
+                except (json.JSONDecodeError, ValueError):
+                    logger.error(f"CLOSER: Failed to parse proposal JSON from Sonnet. First 200 chars: {response_text[:200]}")
+                    return False
 
             # -----------------------------------------------
             # Reflection: Critique the first draft with Haiku
