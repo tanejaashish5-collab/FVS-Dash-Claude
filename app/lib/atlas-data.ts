@@ -15,6 +15,7 @@ import type {
   AtlasAgentLog,
   AtlasPipelineItem,
   PendingApprovalItem,
+  FullPipelineDeal,
 } from "./atlas-types";
 
 /* ─── Data source flag ─── */
@@ -193,6 +194,38 @@ export async function getPendingApprovals(): Promise<{
     return { pending: entries, count: entries.length };
   } catch {
     return { pending: [], count: 0 };
+  }
+}
+
+/* ─── Full Deals (pipeline + proposals + opportunities) ─── */
+
+export async function getFullDeals(): Promise<FullPipelineDeal[]> {
+  if (!isLive() || !supabase) return [];
+  try {
+    const { data, error } = await supabase
+      .from("atlas_pipeline")
+      .select(
+        "*, atlas_opportunities(title, description, target_vertical, source, source_url, sonnet_score)"
+      )
+      .order("deal_value", { ascending: false });
+    if (error) throw error;
+
+    const entries = (data ?? []) as FullPipelineDeal[];
+
+    // Fetch proposals for each entry
+    for (const entry of entries) {
+      const { data: proposals } = await supabase
+        .from("atlas_proposals")
+        .select("*")
+        .eq("pipeline_id", entry.id)
+        .order("created_at", { ascending: false })
+        .limit(1);
+      entry.proposals = proposals ?? [];
+    }
+
+    return entries;
+  } catch {
+    return [];
   }
 }
 

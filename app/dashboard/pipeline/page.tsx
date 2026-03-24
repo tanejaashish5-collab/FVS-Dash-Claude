@@ -1,15 +1,10 @@
 "use client";
 
 import { useState, useEffect, useMemo, useCallback } from "react";
-import type {
-  AtlasPipelineItem,
-  PipelineStage,
-  PendingApprovalItem,
-} from "@/app/lib/atlas-types";
-import { PIPELINE_STAGES } from "@/app/lib/atlas-types";
-import { mockPipeline } from "@/app/lib/mock-data";
+import type { FullPipelineDeal, PendingProposal } from "@/app/lib/atlas-types";
 
-/* ─── Helper: safely parse JSON strings ─── */
+/* ─── Helpers ─── */
+
 function safeParse(raw: string | null | undefined): Record<string, unknown> {
   if (!raw) return {};
   try {
@@ -19,330 +14,410 @@ function safeParse(raw: string | null | undefined): Record<string, unknown> {
   }
 }
 
-/* ─── Pending Approval Card (extracted for readability) ─── */
-function ApprovalCard({
-  item,
-  onApprove,
-  onReject,
-  actionInProgress,
-}: {
-  item: PendingApprovalItem;
-  onApprove: (id: string) => void;
-  onReject: (id: string) => void;
-  actionInProgress: string | null;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  const opp = item.atlas_opportunities;
-  const proposal = item.proposals?.[0];
-  const proposalContent = safeParse(proposal?.content ?? null);
-  const pricing = safeParse(proposal?.pricing ?? null);
-  const roi = safeParse(proposal?.roi_estimate ?? null);
-  const notes = safeParse(item.notes);
-  const isActing = actionInProgress === item.id;
+function copyToClipboard(text: string) {
+  navigator.clipboard.writeText(text);
+}
+
+function buildOutreachText(deal: FullPipelineDeal, proposal: PendingProposal | null): string {
+  const notes = safeParse(deal.notes);
+  const content = proposal ? safeParse(proposal.content) : {};
+  const pricing = proposal ? safeParse(proposal.pricing) : {};
+  const roi = proposal ? safeParse(proposal.roi_estimate) : {};
+
+  const lines: string[] = [];
+  lines.push(`Subject: ${String(content.subject || `Automation solution for ${deal.company_name}`)}`);
+  lines.push("");
+  if (notes.outreach_hook) {
+    lines.push(String(notes.outreach_hook));
+    lines.push("");
+  }
+  if (content.executive_summary) {
+    lines.push(String(content.executive_summary));
+    lines.push("");
+  }
+  if (content.proposed_solution) {
+    lines.push("What we'd build:");
+    lines.push(String(content.proposed_solution));
+    lines.push("");
+  }
+  if (pricing.recommended) {
+    lines.push(`Recommended tier: ${String(pricing.recommended).toUpperCase()}`);
+    if (pricing.justification) lines.push(String(pricing.justification));
+    lines.push("");
+  }
+  if (roi.monthly_savings_aud) {
+    lines.push(`Estimated savings: $${Number(roi.monthly_savings_aud).toLocaleString()}/mo`);
+    if (roi.payback_weeks) lines.push(`Payback: ${roi.payback_weeks} weeks`);
+    lines.push("");
+  }
+  if (content.next_steps) {
+    lines.push(String(content.next_steps));
+  }
+  return lines.join("\n");
+}
+
+/* ─── Proposal Detail Card ─── */
+
+function DealCard({ deal, defaultExpanded }: { deal: FullPipelineDeal; defaultExpanded: boolean }) {
+  const [expanded, setExpanded] = useState(defaultExpanded);
+  const [copied, setCopied] = useState(false);
+
+  const opp = deal.atlas_opportunities;
+  const proposal = deal.proposals?.[0] ?? null;
+  const notes = safeParse(deal.notes);
+  const content = proposal ? safeParse(proposal.content) : {};
+  const pricing = proposal ? safeParse(proposal.pricing) : {};
+  const roi = proposal ? safeParse(proposal.roi_estimate) : {};
+
+  const hasEmail = deal.contact_email && deal.contact_email !== "MANUAL_DM_REQUIRED";
+  const scoreColor =
+    (opp?.sonnet_score ?? 0) >= 80
+      ? "text-[var(--accent-emerald)]"
+      : (opp?.sonnet_score ?? 0) >= 60
+      ? "text-[var(--accent-amber)]"
+      : "text-[var(--text-muted)]";
+
+  const handleCopy = () => {
+    copyToClipboard(buildOutreachText(deal, proposal));
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
 
   return (
-    <div
-      className="glass rounded-xl p-4 border border-[#f59e0b]/30"
-      style={{ borderLeft: "4px solid #f59e0b" }}
-    >
-      {/* Header row */}
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-sm font-semibold">
-              {item.company_name || "Unknown Company"}
-            </span>
-            {opp?.sonnet_score != null && (
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--accent-indigo)]/20 text-[var(--accent-indigo)]">
-                Score: {opp.sonnet_score}
+    <div className="glass rounded-xl overflow-hidden">
+      {/* Header — always visible */}
+      <button
+        onClick={() => setExpanded((v) => !v)}
+        className="w-full text-left p-4 hover:bg-white/[0.02] transition-colors"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-sm font-semibold">
+                {deal.company_name || "Unknown Company"}
               </span>
+              {opp?.sonnet_score != null && (
+                <span className={`text-xs font-bold ${scoreColor}`}>
+                  {opp.sonnet_score}/100
+                </span>
+              )}
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-white/5 text-[var(--text-muted)]">
+                {deal.stage}
+              </span>
+              {!hasEmail && (
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-[var(--accent-amber)]/10 text-[var(--accent-amber)]">
+                  DM required
+                </span>
+              )}
+            </div>
+            <div className="text-xs text-[var(--text-muted)] mt-1">
+              {opp?.target_vertical || "General"} &middot; {deal.contact_name || "Unknown"}
+              {opp?.source && ` &middot; via ${opp.source}`}
+            </div>
+            {notes.pain_point && (
+              <div className="text-xs text-[var(--text-secondary)] mt-1.5 line-clamp-2">
+                {String(notes.pain_point)}
+              </div>
             )}
           </div>
-          <div className="text-xs text-[var(--text-muted)] mt-0.5">
-            {opp?.target_vertical || "General"} &middot; {item.contact_name || "Unknown contact"}
-          </div>
-          {opp?.title && (
-            <div className="text-xs text-[var(--text-secondary)] mt-1">
-              {opp.title}
+
+          <div className="text-right shrink-0">
+            <div className="text-sm font-bold text-[var(--accent-emerald)]">
+              ${(deal.deal_value ?? 0).toLocaleString()}
             </div>
-          )}
+            <div className="text-[10px] text-[var(--text-muted)]">
+              {deal.currency || "AUD"}/mo
+            </div>
+            <div className="text-[10px] text-[var(--text-muted)] mt-1">
+              {expanded ? "Collapse" : "Expand"}
+            </div>
+          </div>
         </div>
 
-        <div className="text-right shrink-0">
-          <div className="text-sm font-bold text-[var(--accent-emerald)]">
-            ${(item.deal_value ?? 0).toLocaleString()} {item.currency || "AUD"}
-          </div>
-          <div className="text-[10px] text-[var(--text-muted)] mt-0.5">
-            {new Date(item.created_at).toLocaleDateString()}
-          </div>
-        </div>
-      </div>
-
-      {/* Source link */}
-      {opp?.source_url && (
-        <a
-          href={opp.source_url}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-block mt-2 text-xs text-[var(--accent-cyan)] hover:underline truncate max-w-full"
-        >
-          View original post
-        </a>
-      )}
-
-      {/* Quick notes */}
-      {(notes.pain_point || notes.outreach_hook) && (
-        <div className="mt-2 text-xs text-[var(--text-secondary)]">
-          {notes.pain_point && (
-            <div>
-              <span className="font-medium text-[var(--text-primary)]">Pain: </span>
-              {String(notes.pain_point)}
-            </div>
+        {/* Quick stats row */}
+        <div className="flex items-center gap-4 mt-2 text-[10px] text-[var(--text-muted)]">
+          {notes.hours_lost_weekly && (
+            <span>{String(notes.hours_lost_weekly)}h/wk wasted</span>
           )}
+          {notes.urgency && (
+            <span
+              className={
+                notes.urgency === "high"
+                  ? "text-[var(--accent-rose)]"
+                  : "text-[var(--text-muted)]"
+              }
+            >
+              {String(notes.urgency)} urgency
+            </span>
+          )}
+          {deal.followup_count > 0 && (
+            <span>{deal.followup_count} follow-up{deal.followup_count > 1 ? "s" : ""}</span>
+          )}
+          {proposal && <span>Proposal ready</span>}
+        </div>
+      </button>
+
+      {/* Expanded content */}
+      {expanded && (
+        <div className="border-t border-white/5 p-4 space-y-4">
+          {/* Source link + actions */}
+          <div className="flex items-center gap-3 flex-wrap">
+            {opp?.source_url && (
+              <a
+                href={opp.source_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--accent-cyan)]/10 text-[var(--accent-cyan)] hover:bg-[var(--accent-cyan)]/20 transition-colors"
+              >
+                View original {opp.source === "reddit" ? "Reddit post" : "source"}
+              </a>
+            )}
+            {proposal && (
+              <button
+                onClick={handleCopy}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[var(--accent-emerald)]/10 text-[var(--accent-emerald)] hover:bg-[var(--accent-emerald)]/20 transition-colors"
+              >
+                {copied ? "Copied!" : "Copy outreach text"}
+              </button>
+            )}
+          </div>
+
+          {/* Outreach hook */}
           {notes.outreach_hook && (
-            <div className="mt-0.5">
-              <span className="font-medium text-[var(--text-primary)]">Hook: </span>
-              {String(notes.outreach_hook)}
+            <div className="p-3 rounded-lg bg-[var(--accent-indigo)]/5 border border-[var(--accent-indigo)]/20">
+              <div className="text-[10px] font-semibold text-[var(--accent-indigo)] uppercase tracking-wider mb-1">
+                Opening hook
+              </div>
+              <div className="text-sm text-[var(--text-primary)]">
+                {String(notes.outreach_hook)}
+              </div>
+            </div>
+          )}
+
+          {/* Opportunity description */}
+          {opp?.description && (
+            <div>
+              <div className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-wider mb-1">
+                Opportunity
+              </div>
+              <div className="text-xs text-[var(--text-secondary)]">
+                {opp.description}
+              </div>
+            </div>
+          )}
+
+          {/* Proposal content */}
+          {proposal ? (
+            <div className="space-y-3">
+              <div className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-wider">
+                Generated proposal
+              </div>
+
+              {content.executive_summary && (
+                <div className="p-3 rounded-lg bg-white/[0.02]">
+                  <div className="text-[10px] font-semibold text-[var(--accent-emerald)] uppercase tracking-wider mb-1">
+                    Executive Summary
+                  </div>
+                  <div className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                    {String(content.executive_summary)}
+                  </div>
+                </div>
+              )}
+
+              {content.problem_statement && (
+                <div className="p-3 rounded-lg bg-white/[0.02]">
+                  <div className="text-[10px] font-semibold text-[var(--accent-rose)] uppercase tracking-wider mb-1">
+                    Problem
+                  </div>
+                  <div className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                    {String(content.problem_statement)}
+                  </div>
+                </div>
+              )}
+
+              {content.proposed_solution && (
+                <div className="p-3 rounded-lg bg-white/[0.02]">
+                  <div className="text-[10px] font-semibold text-[var(--accent-cyan)] uppercase tracking-wider mb-1">
+                    Proposed Solution
+                  </div>
+                  <div className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                    {String(content.proposed_solution)}
+                  </div>
+                </div>
+              )}
+
+              {/* Pricing + ROI row */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {pricing.recommended && (
+                  <div className="p-3 rounded-lg bg-white/[0.02]">
+                    <div className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-wider mb-1">
+                      Pricing
+                    </div>
+                    <div className="text-sm font-bold text-[var(--accent-emerald)]">
+                      {String(pricing.recommended).toUpperCase()} tier
+                    </div>
+                    {pricing.justification && (
+                      <div className="text-xs text-[var(--text-muted)] mt-0.5">
+                        {String(pricing.justification)}
+                      </div>
+                    )}
+                    {pricing.tiers && typeof pricing.tiers === "object" && (
+                      <div className="mt-2 space-y-1">
+                        {Object.entries(pricing.tiers as Record<string, unknown>).map(([tier, details]) => {
+                          const d = details as Record<string, unknown>;
+                          return (
+                            <div key={tier} className="flex items-center justify-between text-xs">
+                              <span className="text-[var(--text-secondary)] capitalize">{tier}</span>
+                              <span className="font-medium">${String(d?.price_aud ?? d?.price ?? "?")}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {(roi.monthly_savings_aud || roi.payback_weeks) && (
+                  <div className="p-3 rounded-lg bg-white/[0.02]">
+                    <div className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-wider mb-1">
+                      ROI Estimate
+                    </div>
+                    {roi.monthly_savings_aud && (
+                      <div className="text-sm font-bold text-[var(--accent-emerald)]">
+                        ${Number(roi.monthly_savings_aud).toLocaleString()}/mo saved
+                      </div>
+                    )}
+                    {roi.payback_weeks && (
+                      <div className="text-xs text-[var(--text-muted)] mt-0.5">
+                        Payback in {String(roi.payback_weeks)} weeks
+                      </div>
+                    )}
+                    {roi.annual_savings_aud && (
+                      <div className="text-xs text-[var(--text-secondary)] mt-0.5">
+                        ${Number(roi.annual_savings_aud).toLocaleString()}/yr total
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {content.timeline && (
+                <div className="p-3 rounded-lg bg-white/[0.02]">
+                  <div className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-wider mb-1">
+                    Timeline
+                  </div>
+                  <div className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                    {String(content.timeline)}
+                  </div>
+                </div>
+              )}
+
+              {content.next_steps && (
+                <div className="p-3 rounded-lg bg-white/[0.02]">
+                  <div className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-wider mb-1">
+                    Next Steps
+                  </div>
+                  <div className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                    {String(content.next_steps)}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="p-3 rounded-lg bg-white/[0.02] text-xs text-[var(--text-muted)]">
+              No proposal generated for this deal yet.
             </div>
           )}
         </div>
       )}
-
-      {/* Expand/collapse proposal */}
-      {proposal && (
-        <button
-          onClick={() => setExpanded((v) => !v)}
-          className="mt-2 text-xs font-medium text-[var(--accent-amber)] hover:text-[var(--accent-amber)]/80 transition-colors"
-        >
-          {expanded ? "Hide proposal" : "Show proposal"}
-        </button>
-      )}
-
-      {expanded && proposal && (
-        <div className="mt-3 p-3 rounded-lg bg-[var(--surface-secondary)] text-xs space-y-2 max-h-96 overflow-y-auto">
-          {proposalContent.executive_summary && (
-            <div>
-              <div className="font-semibold text-[var(--text-primary)] mb-0.5">
-                Executive Summary
-              </div>
-              <div className="text-[var(--text-secondary)]">
-                {String(proposalContent.executive_summary)}
-              </div>
-            </div>
-          )}
-          {proposalContent.problem_statement && (
-            <div>
-              <div className="font-semibold text-[var(--text-primary)] mb-0.5">
-                Problem Statement
-              </div>
-              <div className="text-[var(--text-secondary)]">
-                {String(proposalContent.problem_statement)}
-              </div>
-            </div>
-          )}
-          {proposalContent.proposed_solution && (
-            <div>
-              <div className="font-semibold text-[var(--text-primary)] mb-0.5">
-                Proposed Solution
-              </div>
-              <div className="text-[var(--text-secondary)]">
-                {String(proposalContent.proposed_solution)}
-              </div>
-            </div>
-          )}
-          {pricing.recommended && (
-            <div>
-              <div className="font-semibold text-[var(--text-primary)] mb-0.5">
-                Recommended Tier
-              </div>
-              <div className="text-[var(--accent-emerald)] font-medium">
-                {String(pricing.recommended).toUpperCase()}
-                {pricing.justification && (
-                  <span className="text-[var(--text-muted)] font-normal ml-1">
-                    -- {String(pricing.justification)}
-                  </span>
-                )}
-              </div>
-            </div>
-          )}
-          {roi.monthly_savings_aud && (
-            <div>
-              <div className="font-semibold text-[var(--text-primary)] mb-0.5">
-                ROI Estimate
-              </div>
-              <div className="text-[var(--text-secondary)]">
-                Saves ${Number(roi.monthly_savings_aud).toLocaleString()}/mo
-                {roi.payback_weeks && (
-                  <span> &middot; Payback in {String(roi.payback_weeks)} weeks</span>
-                )}
-              </div>
-            </div>
-          )}
-          {proposalContent.timeline && (
-            <div>
-              <div className="font-semibold text-[var(--text-primary)] mb-0.5">
-                Timeline
-              </div>
-              <div className="text-[var(--text-secondary)]">
-                {String(proposalContent.timeline)}
-              </div>
-            </div>
-          )}
-          {proposalContent.next_steps && (
-            <div>
-              <div className="font-semibold text-[var(--text-primary)] mb-0.5">
-                Next Steps
-              </div>
-              <div className="text-[var(--text-secondary)]">
-                {String(proposalContent.next_steps)}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Action buttons */}
-      <div className="flex gap-3 mt-3">
-        <button
-          onClick={() => onApprove(item.id)}
-          disabled={isActing}
-          className="flex-1 px-3 py-2 rounded-lg text-xs font-semibold transition-all
-            bg-[#22c55e]/20 text-[#22c55e] hover:bg-[#22c55e]/30
-            disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {isActing ? "Processing..." : "Approve & Send"}
-        </button>
-        <button
-          onClick={() => onReject(item.id)}
-          disabled={isActing}
-          className="flex-1 px-3 py-2 rounded-lg text-xs font-semibold transition-all
-            bg-[#ef4444]/20 text-[#ef4444] hover:bg-[#ef4444]/30
-            disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {isActing ? "Processing..." : "Reject"}
-        </button>
-      </div>
     </div>
   );
 }
 
-/* ─── Main Pipeline Page ─── */
+/* ─── Main Page ─── */
+
+type SortKey = "value" | "score" | "date";
+
 export default function PipelinePage() {
-  const [pipeline, setPipeline] = useState<AtlasPipelineItem[]>([]);
-  const [pendingItems, setPendingItems] = useState<PendingApprovalItem[]>([]);
+  const [deals, setDeals] = useState<FullPipelineDeal[]>([]);
   const [loading, setLoading] = useState(true);
   const [live, setLive] = useState(false);
-  const [actionInProgress, setActionInProgress] = useState<string | null>(null);
-
-  const loadData = useCallback(async () => {
-    try {
-      const [pipelineRes, pendingRes] = await Promise.all([
-        fetch("/api/atlas?resource=pipeline"),
-        fetch("/api/atlas?resource=pending"),
-      ]);
-      const pipelineJson = await pipelineRes.json();
-      const pendingJson = await pendingRes.json();
-
-      setPipeline(pipelineJson.data ?? mockPipeline);
-      setLive(pipelineJson.live ?? false);
-
-      const pendingData = pendingJson.data;
-      if (pendingData && Array.isArray(pendingData.pending)) {
-        setPendingItems(pendingData.pending);
-      } else {
-        setPendingItems([]);
-      }
-    } catch {
-      setPipeline(mockPipeline);
-      setPendingItems([]);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const [sortBy, setSortBy] = useState<SortKey>("value");
+  const [filterStage, setFilterStage] = useState<string>("all");
+  const [onlyWithProposal, setOnlyWithProposal] = useState(false);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
-
-  const handleApprove = useCallback(
-    async (pipelineId: string) => {
-      setActionInProgress(pipelineId);
+    (async () => {
       try {
-        await fetch(
-          `/api/atlas?resource=approve&id=${encodeURIComponent(pipelineId)}`,
-          { method: "POST" }
-        );
-        await loadData();
+        const res = await fetch("/api/atlas?resource=deals");
+        const json = await res.json();
+        setDeals(json.data ?? []);
+        setLive(json.live ?? false);
       } catch {
-        // Silently fail -- user can retry
+        setDeals([]);
       } finally {
-        setActionInProgress(null);
+        setLoading(false);
       }
-    },
-    [loadData]
-  );
+    })();
+  }, []);
 
-  const handleReject = useCallback(
-    async (pipelineId: string) => {
-      setActionInProgress(pipelineId);
-      try {
-        await fetch(
-          `/api/atlas?resource=reject&id=${encodeURIComponent(pipelineId)}`,
-          { method: "POST" }
-        );
-        await loadData();
-      } catch {
-        // Silently fail -- user can retry
-      } finally {
-        setActionInProgress(null);
-      }
-    },
-    [loadData]
-  );
+  const stages = useMemo(() => {
+    const s = new Set(deals.map((d) => d.stage));
+    return Array.from(s).sort();
+  }, [deals]);
 
-  const stageGroups = useMemo(() => {
-    const groups: Record<PipelineStage, AtlasPipelineItem[]> = {
-      discovered: [],
-      qualified: [],
-      pending_review: [],
-      proposed: [],
-      responded: [],
-      closed: [],
-      delivering: [],
-    };
-    for (const item of pipeline) {
-      if (groups[item.stage]) {
-        groups[item.stage].push(item);
-      }
+  const filtered = useMemo(() => {
+    let list = deals;
+    if (filterStage !== "all") {
+      list = list.filter((d) => d.stage === filterStage);
     }
-    return groups;
-  }, [pipeline]);
+    if (onlyWithProposal) {
+      list = list.filter((d) => d.proposals.length > 0);
+    }
+    list = [...list].sort((a, b) => {
+      if (sortBy === "value") return b.deal_value - a.deal_value;
+      if (sortBy === "score") {
+        const sa = a.atlas_opportunities?.sonnet_score ?? 0;
+        const sb = b.atlas_opportunities?.sonnet_score ?? 0;
+        return sb - sa;
+      }
+      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+    });
+    return list;
+  }, [deals, filterStage, onlyWithProposal, sortBy]);
 
-  const totalValue = useMemo(() => {
-    return pipeline.reduce((sum, p) => sum + p.value, 0);
-  }, [pipeline]);
-
-  const closedValue = useMemo(() => {
-    return pipeline
-      .filter((p) => p.stage === "closed" || p.stage === "delivering")
-      .reduce((sum, p) => sum + p.value, 0);
-  }, [pipeline]);
+  const totalValue = useMemo(
+    () => filtered.reduce((sum, d) => sum + d.deal_value, 0),
+    [filtered]
+  );
+  const withProposals = useMemo(
+    () => filtered.filter((d) => d.proposals.length > 0).length,
+    [filtered]
+  );
+  const withEmail = useMemo(
+    () =>
+      filtered.filter(
+        (d) => d.contact_email && d.contact_email !== "MANUAL_DM_REQUIRED"
+      ).length,
+    [filtered]
+  );
 
   if (loading) {
     return (
       <div className="flex items-center justify-center h-64">
-        <div className="text-[var(--text-muted)]">Loading pipeline...</div>
+        <div className="text-[var(--text-muted)]">Loading deals...</div>
       </div>
     );
   }
 
   return (
     <div>
+      {/* Header */}
       <div className="flex items-center justify-between mb-6">
         <div>
-          <h1 className="text-2xl font-bold">Pipeline</h1>
+          <h1 className="text-2xl font-bold">Pipeline & Proposals</h1>
           <p className="text-sm text-[var(--text-secondary)] mt-1">
-            Sales tracking -- {pipeline.length} deals
+            Review proposals, copy outreach text, contact leads
           </p>
         </div>
         {!live && (
@@ -352,115 +427,100 @@ export default function PipelinePage() {
         )}
       </div>
 
-      {/* ━━━ Pending Review Section ━━━ */}
-      {pendingItems.length > 0 && (
-        <div className="mb-6 rounded-xl border border-[#f59e0b]/40 bg-[#f59e0b]/5 p-4">
-          <div className="flex items-center gap-2 mb-3">
-            <div className="w-2.5 h-2.5 rounded-full bg-[#f59e0b] animate-pulse" />
-            <h2 className="text-base font-bold text-[#f59e0b]">
-              {pendingItems.length} proposal{pendingItems.length !== 1 ? "s" : ""} pending your review
-            </h2>
-          </div>
-          <p className="text-xs text-[var(--text-muted)] mb-4">
-            CLOSER generated these proposals. Review and approve before they are sent.
-          </p>
-          <div className="space-y-3">
-            {pendingItems.map((item) => (
-              <ApprovalCard
-                key={item.id}
-                item={item}
-                onApprove={handleApprove}
-                onReject={handleReject}
-                actionInProgress={actionInProgress}
-              />
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Pipeline Stats */}
-      <div className="grid grid-cols-3 gap-4 mb-6">
+      {/* Stats */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
         <div className="glass rounded-xl p-4 text-center">
-          <div className="text-2xl font-bold">{pipeline.length}</div>
-          <div className="text-xs text-[var(--text-muted)]">Total Deals</div>
+          <div className="text-2xl font-bold">{filtered.length}</div>
+          <div className="text-xs text-[var(--text-muted)]">Deals</div>
         </div>
         <div className="glass rounded-xl p-4 text-center">
-          <div className="text-2xl font-bold">${totalValue.toLocaleString()}</div>
+          <div className="text-2xl font-bold text-[var(--accent-emerald)]">
+            ${totalValue.toLocaleString()}
+          </div>
           <div className="text-xs text-[var(--text-muted)]">Pipeline MRR</div>
         </div>
         <div className="glass rounded-xl p-4 text-center">
-          <div className="text-2xl font-bold text-[var(--accent-emerald)]">${closedValue.toLocaleString()}</div>
-          <div className="text-xs text-[var(--text-muted)]">Won MRR</div>
+          <div className="text-2xl font-bold text-[var(--accent-cyan)]">
+            {withProposals}
+          </div>
+          <div className="text-xs text-[var(--text-muted)]">With proposals</div>
+        </div>
+        <div className="glass rounded-xl p-4 text-center">
+          <div className={`text-2xl font-bold ${withEmail > 0 ? "text-[var(--accent-emerald)]" : "text-[var(--accent-amber)]"}`}>
+            {withEmail}
+          </div>
+          <div className="text-xs text-[var(--text-muted)]">Have email</div>
         </div>
       </div>
 
-      {/* Kanban Board */}
-      <div className="overflow-x-auto pb-4">
-        <div className="flex gap-4 min-w-[900px]">
-          {PIPELINE_STAGES.map((stage) => {
-            const items = stageGroups[stage.key];
-            const stageValue = items.reduce((sum, i) => sum + i.value, 0);
-
-            return (
-              <div key={stage.key} className="flex-1 min-w-[160px]">
-                {/* Stage Header */}
-                <div className="flex items-center justify-between mb-3 px-1">
-                  <div className="flex items-center gap-2">
-                    <div
-                      className="w-2.5 h-2.5 rounded-full"
-                      style={{ background: stage.color }}
-                    />
-                    <span className="text-xs font-semibold uppercase tracking-wider">
-                      {stage.label}
-                    </span>
-                  </div>
-                  <span className="text-xs text-[var(--text-muted)]">{items.length}</span>
-                </div>
-
-                {/* Stage Value */}
-                {stageValue > 0 && (
-                  <div className="text-xs text-[var(--text-muted)] mb-2 px-1">
-                    ${stageValue.toLocaleString()}/mo
-                  </div>
-                )}
-
-                {/* Cards */}
-                <div className="space-y-2">
-                  {items.map((item) => (
-                    <div
-                      key={item.id}
-                      className="glass rounded-lg p-3 hover-lift"
-                      style={{ borderLeft: `3px solid ${stage.color}` }}
-                    >
-                      <div className="text-sm font-medium mb-1">{item.title}</div>
-                      <div className="text-xs text-[var(--text-muted)] mb-2">{item.vertical}</div>
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-medium text-[var(--accent-emerald)]">
-                          ${item.value}/mo
-                        </span>
-                        {item.contact && (
-                          <span className="text-[var(--text-muted)] truncate ml-2">
-                            {item.contact}
-                          </span>
-                        )}
-                      </div>
-                      {item.notes && (
-                        <div className="text-[10px] text-[var(--text-muted)] mt-1.5 line-clamp-2">
-                          {item.notes}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                  {items.length === 0 && (
-                    <div className="glass rounded-lg p-3 text-center">
-                      <span className="text-xs text-[var(--text-muted)]">Empty</span>
-                    </div>
-                  )}
-                </div>
-              </div>
-            );
-          })}
+      {/* Filters */}
+      <div className="flex items-center gap-3 mb-4 flex-wrap">
+        <div className="flex items-center gap-1.5">
+          <span className="text-xs text-[var(--text-muted)]">Sort:</span>
+          {(["value", "score", "date"] as const).map((key) => (
+            <button
+              key={key}
+              onClick={() => setSortBy(key)}
+              className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+                sortBy === key
+                  ? "bg-[var(--accent-indigo)]/10 text-[var(--accent-indigo)]"
+                  : "text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
+              }`}
+            >
+              {key === "value" ? "Deal value" : key === "score" ? "AI score" : "Newest"}
+            </button>
+          ))}
         </div>
+
+        <div className="flex items-center gap-1.5">
+          <span className="text-xs text-[var(--text-muted)]">Stage:</span>
+          <button
+            onClick={() => setFilterStage("all")}
+            className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+              filterStage === "all"
+                ? "bg-[var(--accent-indigo)]/10 text-[var(--accent-indigo)]"
+                : "text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
+            }`}
+          >
+            All
+          </button>
+          {stages.map((s) => (
+            <button
+              key={s}
+              onClick={() => setFilterStage(s)}
+              className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+                filterStage === s
+                  ? "bg-[var(--accent-indigo)]/10 text-[var(--accent-indigo)]"
+                  : "text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
+              }`}
+            >
+              {s.replace(/_/g, " ")}
+            </button>
+          ))}
+        </div>
+
+        <button
+          onClick={() => setOnlyWithProposal((v) => !v)}
+          className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+            onlyWithProposal
+              ? "bg-[var(--accent-cyan)]/10 text-[var(--accent-cyan)]"
+              : "text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
+          }`}
+        >
+          {onlyWithProposal ? "Showing proposals only" : "Has proposal"}
+        </button>
+      </div>
+
+      {/* Deal list */}
+      <div className="space-y-3">
+        {filtered.length === 0 && (
+          <div className="glass rounded-xl p-8 text-center">
+            <div className="text-[var(--text-muted)]">No deals match filters</div>
+          </div>
+        )}
+        {filtered.map((deal, i) => (
+          <DealCard key={deal.id} deal={deal} defaultExpanded={i === 0} />
+        ))}
       </div>
     </div>
   );

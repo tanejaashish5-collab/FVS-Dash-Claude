@@ -146,3 +146,30 @@ export const AGENT_ICONS: Record<string, string> = {
   closer: "C",
   content_creator: "CC",
 };
+
+/* ─── Full Pipeline Deal (with joined proposal + opportunity) ─── */
+
+export interface FullPipelineDeal {
+  id: string;
+  opportunity_id: string | null;
+  stage: string;
+  company_name: string;
+  contact_name: string;
+  contact_email: string | null;
+  deal_value: number;
+  currency: string;
+  notes: string | null;
+  followup_count: number;
+  last_followup_at: string | null;
+  created_at: string;
+  updated_at: string;
+  atlas_opportunities: {
+    title: string;
+    description: string;
+    target_vertical: string | null;
+    source: string;
+    source_url: string;
+    sonnet_score: number | null;
+  } | null;
+  proposals: PendingProposal[];
+}

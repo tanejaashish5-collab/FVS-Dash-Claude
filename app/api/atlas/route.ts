@@ -8,6 +8,7 @@ import {
   getAgentLogs,
   getPipeline,
   getPendingApprovals,
+  getFullDeals,
   isLive,
 } from "@/app/lib/atlas-data";
 
@@ -50,6 +51,9 @@ export async function GET(request: Request) {
         break;
       case "pending":
         data = await getPendingApprovals();
+        break;
+      case "deals":
+        data = await getFullDeals();
         break;
       default:
         return NextResponse.json(
